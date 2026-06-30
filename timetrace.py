@@ -1,37 +1,29 @@
 """
-TimeTrace: локальный трекер продуктивности "Где мое время?"
-
-Скрипт работает в фоне, периодически определяет активное окно пользователя
-и пишет данные в CSV-файл рядом с этим файлом.
+TimeTrace: локальный трекер продуктивности "Где моё время?"
 
 Поддержка:
 - Windows: полноценно, через pywin32 и psutil.
 - macOS: базовая поддержка через pyobjc-framework-Cocoa.
+- Linux: базовая поддержка через xdotool и psutil.
 
-Важно: скрипт хранит данные только локально и никуда их не отправляет.
+Данные хранятся только локально и никуда не отправляются.
 """
 
 from __future__ import annotations
 
 import csv
-import os
 import platform
+import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 
-# Интервал проверки активного окна в секундах.
-# 10 секунд дают довольно точный журнал, 30 секунд меньше нагружают диск.
 CHECK_INTERVAL_SECONDS = 10
-
-# Даже если окно не менялось, запись будет добавлена раз в это количество секунд.
-# Это помогает видеть длительные сессии в одной программе.
 FORCE_LOG_EVERY_SECONDS = 60
 
-# CSV-файл создается в той же папке, где лежит скрипт.
 SCRIPT_DIR = Path(__file__).resolve().parent
 LOG_FILE = SCRIPT_DIR / "productivity_log.csv"
 
@@ -44,31 +36,25 @@ class ActiveWindow:
     window_title: str
 
 
-def ensure_log_file_exists() -> None:
-    """Создает CSV-файл с заголовками, если файл еще не существует."""
+def ensure_log_file_exists(log_file: Path = LOG_FILE) -> None:
+    """Создаёт CSV-файл с заголовками, если он ещё не существует."""
 
-    if LOG_FILE.exists():
+    if log_file.exists():
         return
 
-    with LOG_FILE.open("w", newline="", encoding="utf-8-sig") as file:
-        writer = csv.writer(file)
+    with log_file.open("w", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
         writer.writerow(["Timestamp", "Process Name", "Window Title"])
 
 
-def append_log_entry(active_window: ActiveWindow) -> None:
+def append_log_entry(active_window: ActiveWindow, log_file: Path = LOG_FILE) -> None:
     """Добавляет одну строку в CSV-журнал в режиме append."""
 
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    with LOG_FILE.open("a", newline="", encoding="utf-8-sig") as file:
-        writer = csv.writer(file)
-        writer.writerow(
-            [
-                timestamp,
-                active_window.process_name,
-                active_window.window_title,
-            ]
-        )
+    with log_file.open("a", newline="", encoding="utf-8-sig") as f:
+        writer = csv.writer(f)
+        writer.writerow([timestamp, active_window.process_name, active_window.window_title])
 
 
 def normalize_text(value: Optional[str], fallback: str) -> str:
@@ -76,7 +62,6 @@ def normalize_text(value: Optional[str], fallback: str) -> str:
 
     if value is None:
         return fallback
-
     value = str(value).strip()
     return value if value else fallback
 
@@ -85,9 +70,7 @@ def get_active_window_windows() -> ActiveWindow:
     """
     Получает активное окно в Windows.
 
-    Требуемые пакеты:
-    - pywin32
-    - psutil
+    Требуемые пакеты: pywin32, psutil
     """
 
     import psutil
@@ -99,7 +82,6 @@ def get_active_window_windows() -> ActiveWindow:
         return ActiveWindow("Unknown", "No active window")
 
     window_title = normalize_text(win32gui.GetWindowText(hwnd), "Untitled window")
-
     _, process_id = win32process.GetWindowThreadProcessId(hwnd)
     process_name = "Unknown"
 
@@ -107,7 +89,6 @@ def get_active_window_windows() -> ActiveWindow:
         try:
             process_name = normalize_text(psutil.Process(process_id).name(), "Unknown")
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
-            # Процесс мог завершиться между получением ID и чтением имени.
             process_name = "Unknown"
 
     return ActiveWindow(process_name, window_title)
@@ -117,34 +98,69 @@ def get_active_window_macos() -> ActiveWindow:
     """
     Получает активное приложение в macOS.
 
-    macOS не всегда дает заголовок активного окна без дополнительных разрешений
-    Accessibility. Поэтому здесь надежно фиксируется имя активного приложения,
-    а заголовок окна оставлен как понятная заглушка.
-
-    Требуемый пакет:
-    - pyobjc-framework-Cocoa
+    Требуемый пакет: pyobjc-framework-Cocoa
     """
 
     from AppKit import NSWorkspace
 
     app = NSWorkspace.sharedWorkspace().frontmostApplication()
     process_name = normalize_text(app.localizedName() if app else None, "Unknown")
-
     return ActiveWindow(process_name, "Window title unavailable on macOS")
+
+
+def get_active_window_linux() -> ActiveWindow:
+    """
+    Получает активное окно в Linux через xdotool + psutil.
+
+    Требуемые пакеты: xdotool (системный), psutil
+    """
+
+    import subprocess
+
+    try:
+        window_id = subprocess.check_output(
+            ["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL
+        ).decode().strip()
+
+        window_title = subprocess.check_output(
+            ["xdotool", "getwindowname", window_id], stderr=subprocess.DEVNULL
+        ).decode().strip()
+
+        pid_str = subprocess.check_output(
+            ["xdotool", "getwindowpid", window_id], stderr=subprocess.DEVNULL
+        ).decode().strip()
+
+        process_name = "Unknown"
+        if pid_str:
+            try:
+                import psutil
+                process_name = psutil.Process(int(pid_str)).name()
+            except Exception:
+                pass
+
+        return ActiveWindow(
+            normalize_text(process_name, "Unknown"),
+            normalize_text(window_title, "Untitled window"),
+        )
+    except FileNotFoundError:
+        return ActiveWindow("Unknown", "xdotool не найден — установите: sudo apt install xdotool")
+    except subprocess.CalledProcessError:
+        return ActiveWindow("Unknown", "No active window")
 
 
 def get_active_window() -> ActiveWindow:
     """Выбирает способ определения активного окна под текущую ОС."""
 
-    system_name = platform.system()
+    system = platform.system()
 
-    if system_name == "Windows":
+    if system == "Windows":
         return get_active_window_windows()
-
-    if system_name == "Darwin":
+    if system == "Darwin":
         return get_active_window_macos()
+    if system == "Linux":
+        return get_active_window_linux()
 
-    return ActiveWindow("Unsupported OS", f"Unsupported platform: {system_name}")
+    return ActiveWindow("Unsupported OS", f"Unsupported platform: {system}")
 
 
 def should_write_log(
@@ -157,55 +173,118 @@ def should_write_log(
 
     Пишем запись, если:
     - это первая проверка;
-    - изменилось имя процесса;
-    - изменился заголовок окна;
+    - изменилось имя процесса или заголовок окна;
     - прошло FORCE_LOG_EVERY_SECONDS с последней записи.
     """
 
     if previous_window is None:
         return True
-
     if current_window != previous_window:
         return True
-
     return (time.monotonic() - last_log_time) >= FORCE_LOG_EVERY_SECONDS
 
 
-def main() -> None:
-    """Основной бесконечный цикл фонового трекера."""
+class TimeTracer:
+    """Трекер активности, работающий в фоновом потоке."""
 
-    ensure_log_file_exists()
+    def __init__(
+        self,
+        log_file: Path = LOG_FILE,
+        check_interval: int = CHECK_INTERVAL_SECONDS,
+        force_log_interval: int = FORCE_LOG_EVERY_SECONDS,
+        on_update: Optional[Callable[[ActiveWindow], None]] = None,
+    ):
+        self.log_file = log_file
+        self.check_interval = check_interval
+        self.force_log_interval = force_log_interval
+        self.on_update = on_update
 
-    previous_window: Optional[ActiveWindow] = None
-    last_log_time = 0.0
+        self._running = False
+        self._thread: Optional[threading.Thread] = None
+        self._current_window: Optional[ActiveWindow] = None
+        self._lock = threading.Lock()
 
-    print("TimeTrace запущен. Для остановки нажмите Ctrl+C.")
-    print(f"Журнал: {LOG_FILE}")
+    @property
+    def current_window(self) -> Optional[ActiveWindow]:
+        with self._lock:
+            return self._current_window
 
-    while True:
-        try:
-            current_window = get_active_window()
+    @property
+    def is_running(self) -> bool:
+        return self._running
 
-            if should_write_log(current_window, previous_window, last_log_time):
-                append_log_entry(current_window)
-                previous_window = current_window
+    def start(self) -> None:
+        if self._running:
+            return
+        ensure_log_file_exists(self.log_file)
+        self._running = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._running = False
+
+    def _run(self) -> None:
+        previous_window: Optional[ActiveWindow] = None
+        last_log_time = 0.0
+
+        while self._running:
+            try:
+                current_window = get_active_window()
+
+                with self._lock:
+                    self._current_window = current_window
+
+                if should_write_log(current_window, previous_window, last_log_time):
+                    append_log_entry(current_window, self.log_file)
+                    previous_window = current_window
+                    last_log_time = time.monotonic()
+
+                if self.on_update:
+                    self.on_update(current_window)
+
+            except Exception as error:
+                fallback = ActiveWindow("Error", f"{type(error).__name__}: {error}")
+                append_log_entry(fallback, self.log_file)
+                with self._lock:
+                    self._current_window = fallback
+                previous_window = fallback
                 last_log_time = time.monotonic()
 
-        except KeyboardInterrupt:
-            print("\nTimeTrace остановлен пользователем.")
-            break
-        except Exception as error:
-            # Любая ошибка одной проверки не должна ронять весь трекер.
-            # Например, активное окно могло закрыться ровно в момент чтения.
-            fallback_window = ActiveWindow("Error", f"{type(error).__name__}: {error}")
-            append_log_entry(fallback_window)
-            previous_window = fallback_window
-            last_log_time = time.monotonic()
+            time.sleep(self.check_interval)
 
-        time.sleep(CHECK_INTERVAL_SECONDS)
+
+def run_headless(
+    log_file: Path = LOG_FILE,
+    check_interval: int = CHECK_INTERVAL_SECONDS,
+    force_log_interval: int = FORCE_LOG_EVERY_SECONDS,
+) -> None:
+    """Запуск без GUI — оригинальный консольный режим."""
+
+    tracer = TimeTracer(log_file, check_interval, force_log_interval)
+    tracer.start()
+
+    print("TimeTrace запущен. Для остановки нажмите Ctrl+C.")
+    print(f"Журнал: {log_file}")
+
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        print("\nTimeTrace остановлен пользователем.")
+        tracer.stop()
 
 
 if __name__ == "__main__":
-    # На Windows при запуске через pythonw.exe консоль не показывается,
-    # но код ниже продолжает работать точно так же.
-    main()
+    import sys
+
+    if "--no-gui" in sys.argv or "--headless" in sys.argv:
+        run_headless()
+    else:
+        try:
+            from gui import TimeTraceGUI
+
+            app = TimeTraceGUI()
+            app.run()
+        except ImportError:
+            run_headless()

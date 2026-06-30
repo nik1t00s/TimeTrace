@@ -1,0 +1,12 @@
+# Windows
+pywin32; sys_platform == "win32"
+psutil; sys_platform == "win32"
+
+# macOS
+pyobjc-framework-Cocoa; sys_platform == "darwin"
+
+# Linux
+psutil; sys_platform == "linux"
+# xdotool устанавливается через системный пакетный менеджер:
+# sudo apt install xdotool   (Debian/Ubuntu)
+# sudo pacman -S xdotool     (Arch)
