@@ -151,7 +151,11 @@ class _BarChart(tk.Canvas):
         n = len(self._data)
         pad_x, pad_y = 8, 24
         bar_area_h = h - pad_y - 16
+        if bar_area_h <= 0:
+            return
         bar_w = (w - pad_x * (n + 1)) / n
+        if bar_w <= 0:
+            return
 
         for i, (app, seconds) in enumerate(self._data):
             color = _BAR_COLORS[i % len(_BAR_COLORS)]
@@ -583,12 +587,25 @@ class TimeTraceGUI:
     def _apply_settings(self) -> None:
         from timetrace import TimeTracer
 
+        try:
+            check_interval = self._check_interval_var.get()
+            force_log_interval = self._force_log_var.get()
+        except tk.TclError:
+            messagebox.showerror("TimeTrace", "Введите корректные числовые значения.")
+            return
+
+        log_path = self._log_path_var.get().strip()
+        if not log_path:
+            messagebox.showerror("TimeTrace", "Путь к файлу журнала не может быть пустым.")
+            return
+
         was_running = self._tracer.is_running
         self._tracer.stop()
+        self._tracer.join(timeout=2.0)
 
-        self._log_file = Path(self._log_path_var.get())
-        self._check_interval = self._check_interval_var.get()
-        self._force_log_interval = self._force_log_var.get()
+        self._log_file = Path(log_path)
+        self._check_interval = check_interval
+        self._force_log_interval = force_log_interval
 
         self._tracer = TimeTracer(
             log_file=self._log_file,
@@ -652,6 +669,9 @@ class TimeTraceGUI:
                 if len(title) > 90:
                     title = title[:87] + "…"
                 self._win_title_label.config(text=title)
+        else:
+            self._app_name_label.config(text="—")
+            self._win_title_label.config(text="")
         self._root.after(2000, self._tick_current_window)
 
     def _tick_stats(self) -> None:

@@ -167,6 +167,7 @@ def should_write_log(
     current_window: ActiveWindow,
     previous_window: Optional[ActiveWindow],
     last_log_time: float,
+    force_log_interval: int = FORCE_LOG_EVERY_SECONDS,
 ) -> bool:
     """
     Определяет, нужна ли новая запись.
@@ -174,14 +175,14 @@ def should_write_log(
     Пишем запись, если:
     - это первая проверка;
     - изменилось имя процесса или заголовок окна;
-    - прошло FORCE_LOG_EVERY_SECONDS с последней записи.
+    - прошло force_log_interval с последней записи.
     """
 
     if previous_window is None:
         return True
     if current_window != previous_window:
         return True
-    return (time.monotonic() - last_log_time) >= FORCE_LOG_EVERY_SECONDS
+    return (time.monotonic() - last_log_time) >= force_log_interval
 
 
 class TimeTracer:
@@ -200,6 +201,7 @@ class TimeTracer:
         self.on_update = on_update
 
         self._running = False
+        self._stop_event = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._current_window: Optional[ActiveWindow] = None
         self._lock = threading.Lock()
@@ -217,12 +219,19 @@ class TimeTracer:
         if self._running:
             return
         ensure_log_file_exists(self.log_file)
+        self._stop_event.clear()
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
         self._running = False
+        self._stop_event.set()
+
+    def join(self, timeout: float = 2.0) -> None:
+        """Ждёт завершения фонового потока (для корректного перезапуска)."""
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=timeout)
 
     def _run(self) -> None:
         previous_window: Optional[ActiveWindow] = None
@@ -235,7 +244,9 @@ class TimeTracer:
                 with self._lock:
                     self._current_window = current_window
 
-                if should_write_log(current_window, previous_window, last_log_time):
+                if should_write_log(
+                    current_window, previous_window, last_log_time, self.force_log_interval
+                ):
                     append_log_entry(current_window, self.log_file)
                     previous_window = current_window
                     last_log_time = time.monotonic()
@@ -245,13 +256,16 @@ class TimeTracer:
 
             except Exception as error:
                 fallback = ActiveWindow("Error", f"{type(error).__name__}: {error}")
-                append_log_entry(fallback, self.log_file)
+                try:
+                    append_log_entry(fallback, self.log_file)
+                except Exception:
+                    pass
                 with self._lock:
                     self._current_window = fallback
                 previous_window = fallback
                 last_log_time = time.monotonic()
 
-            time.sleep(self.check_interval)
+            self._stop_event.wait(timeout=self.check_interval)
 
 
 def run_headless(
@@ -287,4 +301,7 @@ if __name__ == "__main__":
             app = TimeTraceGUI()
             app.run()
         except ImportError:
+            run_headless()
+        except Exception as e:
+            print(f"GUI недоступен ({e}), запуск в консольном режиме.")
             run_headless()
