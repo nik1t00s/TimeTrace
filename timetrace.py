@@ -39,9 +39,10 @@ class ActiveWindow:
 def ensure_log_file_exists(log_file: Path = LOG_FILE) -> None:
     """Создаёт CSV-файл с заголовками, если он ещё не существует."""
 
-    if log_file.exists():
+    if log_file.exists() and log_file.stat().st_size:
         return
 
+    log_file.parent.mkdir(parents=True, exist_ok=True)
     with log_file.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.writer(f)
         writer.writerow(["Timestamp", "Process Name", "Window Title"])
@@ -219,6 +220,10 @@ class TimeTracer:
         if self._running:
             return
         ensure_log_file_exists(self.log_file)
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=2.0)
+            if self._thread.is_alive():
+                raise RuntimeError("Предыдущий поток ещё завершается. Повторите запуск позже.")
         self._stop_event.clear()
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True)

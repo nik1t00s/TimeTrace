@@ -19,14 +19,14 @@ from typing import Dict, List, Optional, Tuple
 
 # Цветовая схема (Catppuccin Mocha)
 _C = {
-    "bg": "#1e1e2e",
-    "surface": "#313244",
-    "surface2": "#45475a",
+    "bg": "#101722",
+    "surface": "#182536",
+    "surface2": "#2b4056",
     "overlay": "#6c7086",
-    "text": "#cdd6f4",
+    "text": "#e7edf7",
     "subtext": "#a6adc8",
-    "blue": "#89b4fa",
-    "green": "#a6e3a1",
+    "blue": "#8abde5",
+    "green": "#65d6bb",
     "red": "#f38ba8",
     "yellow": "#f9e2af",
     "mauve": "#cba6f7",
@@ -90,7 +90,7 @@ def _load_today_stats(log_file: Path) -> Dict[str, int]:
                 except ValueError:
                     pass
             else:
-                stats[app] = stats.get(app, 0) + 10
+                stats.setdefault(app, 0)
     except Exception:
         pass
 
@@ -233,7 +233,7 @@ class TimeTraceGUI:
 
     def _setup_window(self) -> None:
         self._root.title("TimeTrace — Где моё время?")
-        self._root.geometry("860x620")
+        self._root.geometry("1000x820")
         self._root.minsize(640, 480)
         self._root.configure(bg=_C["bg"])
 
@@ -264,12 +264,12 @@ class TimeTraceGUI:
         self._build_footer()
 
     def _build_header(self) -> None:
-        header = tk.Frame(self._root, bg=_C["surface"], height=56)
+        header = tk.Frame(self._root, bg=_C["surface"], height=72)
         header.pack(fill=tk.X)
         header.pack_propagate(False)
 
         tk.Label(
-            header, text="⏱  TimeTrace",
+            header, text="TimeTrace  /  ваш день в фокусе",
             font=("Segoe UI", 15, "bold"),
             bg=_C["surface"], fg=_C["blue"],
         ).pack(side=tk.LEFT, padx=18, pady=10)
