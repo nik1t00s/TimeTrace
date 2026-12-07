@@ -25,3 +25,16 @@ Thumbs.db
 *.pyc.*
 .pytest_cache/
 .ruff_cache/
+
+.build-env/
+renderer/
+TimeTrace.lnk
+test-results/
+playwright-report/
+*.spec
+activity-v2.csv
+.verification/
+node_modules/
+build/
+dist/
+docs/background-metrics.json

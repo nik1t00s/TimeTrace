@@ -120,15 +120,15 @@ def get_active_window_linux() -> ActiveWindow:
 
     try:
         window_id = subprocess.check_output(
-            ["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL
+            ["xdotool", "getactivewindow"], stderr=subprocess.DEVNULL, timeout=2
         ).decode().strip()
 
         window_title = subprocess.check_output(
-            ["xdotool", "getwindowname", window_id], stderr=subprocess.DEVNULL
+            ["xdotool", "getwindowname", window_id], stderr=subprocess.DEVNULL, timeout=2
         ).decode().strip()
 
         pid_str = subprocess.check_output(
-            ["xdotool", "getwindowpid", window_id], stderr=subprocess.DEVNULL
+            ["xdotool", "getwindowpid", window_id], stderr=subprocess.DEVNULL, timeout=2
         ).decode().strip()
 
         process_name = "Unknown"
@@ -145,7 +145,7 @@ def get_active_window_linux() -> ActiveWindow:
         )
     except FileNotFoundError:
         return ActiveWindow("Unknown", "xdotool не найден — установите: sudo apt install xdotool")
-    except subprocess.CalledProcessError:
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return ActiveWindow("Unknown", "No active window")
 
 
@@ -273,40 +273,21 @@ class TimeTracer:
             self._stop_event.wait(timeout=self.check_interval)
 
 
-def run_headless(
-    log_file: Path = LOG_FILE,
-    check_interval: int = CHECK_INTERVAL_SECONDS,
-    force_log_interval: int = FORCE_LOG_EVERY_SECONDS,
-) -> None:
-    """Запуск без GUI — оригинальный консольный режим."""
-
-    tracer = TimeTracer(log_file, check_interval, force_log_interval)
+def run_headless(log_file=SCRIPT_DIR / "activity-v2.csv", check_interval=CHECK_INTERVAL_SECONDS, force_log_interval=FORCE_LOG_EVERY_SECONDS):
+    """Standalone CLI uses the same interval engine as the desktop."""
+    from tracking import IntervalTracer
+    tracer=IntervalTracer(log_file,check_interval,force_log_interval)
     tracer.start()
-
-    print("TimeTrace запущен. Для остановки нажмите Ctrl+C.")
+    print("TimeTrace запущен. Ctrl+C — остановить.")
     print(f"Журнал: {log_file}")
-
     try:
-        while True:
-            time.sleep(1)
-    except KeyboardInterrupt:
-        print("\nTimeTrace остановлен пользователем.")
-        tracer.stop()
-
+        while True:time.sleep(1)
+    except KeyboardInterrupt:pass
+    finally:tracer.stop();tracer.join()
 
 if __name__ == "__main__":
     import sys
-
-    if "--no-gui" in sys.argv or "--headless" in sys.argv:
-        run_headless()
+    if "--no-gui" in sys.argv or "--headless" in sys.argv:run_headless()
     else:
-        try:
-            from gui import TimeTraceGUI
-
-            app = TimeTraceGUI()
-            app.run()
-        except ImportError:
-            run_headless()
-        except Exception as e:
-            print(f"GUI недоступен ({e}), запуск в консольном режиме.")
-            run_headless()
+        from gui import main
+        main()

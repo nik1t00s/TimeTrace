@@ -1,12 +1,4 @@
-# Windows
-pywin32; sys_platform == "win32"
-psutil; sys_platform == "win32"
-
-# macOS
+-c requirements-lock.txt
+psutil==7.2.0; sys_platform == "win32" or sys_platform == "linux"
+pywin32==311; sys_platform == "win32"
 pyobjc-framework-Cocoa; sys_platform == "darwin"
-
-# Linux
-psutil; sys_platform == "linux"
-# xdotool устанавливается через системный пакетный менеджер:
-# sudo apt install xdotool   (Debian/Ubuntu)
-# sudo pacman -S xdotool     (Arch)
